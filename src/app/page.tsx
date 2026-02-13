@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { Send, Bot, User, Loader2 } from 'lucide-react';
+import { Send, Bot, User, Loader2, Sparkles, AlertCircle } from 'lucide-react';
 
 export default function Home() {
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -10,32 +10,34 @@ export default function Home() {
   const [localInput, setLocalInput] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [agentState, setAgentState] = useState<string>('');
+  const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    // Generate session ID on client mount if not present
     if (!sessionId) {
       setSessionId(crypto.randomUUID());
     }
   }, []);
 
   useEffect(() => {
+    if (bottomRef.current) {
+      bottomRef.current.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [localMessages, agentState]);
+
+  useEffect(() => {
     if (!sessionId) return;
 
-    // Connect to Lyzr WebSocket for events
     const ws = new WebSocket(`wss://metrics.studio.lyzr.ai/session/${sessionId}`);
 
-    ws.onopen = () => {
-      console.log('Connected to Lyzr Events Stream');
-    };
+    ws.onopen = () => console.log('Connected to Lyzr Events Stream');
 
     ws.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
         console.log('Lyzr Event:', data);
 
-        // Map Lyzr events to UI feedback
         if (data.event_type === 'thinking' || data.status === 'in_progress') {
-          setAgentState('Agent is thinking...');
+          setAgentState('Reasoning...');
         } else if (data.status === 'completed') {
           setAgentState('');
         }
@@ -44,13 +46,7 @@ export default function Home() {
       }
     };
 
-    ws.onerror = (err) => {
-      console.error('WebSocket Error', err);
-    };
-
-    return () => {
-      ws.close();
-    };
+    return () => ws.close();
   }, [sessionId]);
 
   async function sendMessage(e: React.FormEvent) {
@@ -69,13 +65,12 @@ export default function Home() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: [...localMessages, userMsg],
-          sessionId: sessionId, // Send client-generated session ID
+          sessionId: sessionId,
         }),
       });
 
       const data = await response.json();
 
-      // If the backend returns a different session ID (unlikely now), update it
       if (data.sessionId && data.sessionId !== sessionId) {
         setSessionId(data.sessionId);
       }
@@ -85,7 +80,7 @@ export default function Home() {
 
     } catch (error) {
       console.error('Failed to send message:', error);
-      setLocalMessages((prev) => [...prev, { role: 'assistant', content: 'Error: Could not reach the agent.' }]);
+      setLocalMessages((prev) => [...prev, { role: 'assistant', content: 'Connection Error: Could not reach the agent.' }]);
     } finally {
       setIsSending(false);
       setAgentState('');
@@ -93,85 +88,118 @@ export default function Home() {
   }
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-between p-4 md:p-24 bg-gray-50">
-      <div className="z-10 w-full max-w-5xl items-center justify-between font-mono text-sm lg:flex">
-        <h1 className="text-4xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-500 to-teal-400 mb-8 lg:mb-0">
-          Lyzr Chatbot
-        </h1>
-        {sessionId && <div className="text-gray-400 text-xs text-right">Session: {sessionId}</div>}
-      </div>
+    <main className="flex min-h-screen flex-col bg-slate-900 text-slate-100 font-sans selection:bg-purple-500 selection:text-white">
 
-      <div className="flex-1 w-full max-w-3xl bg-white rounded-xl shadow-xl overflow-hidden flex flex-col min-h-[600px]">
-        {/* Chat Window */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-4">
-          {localMessages.length === 0 && (
-            <div className="text-center text-gray-400 mt-20">
-              <Bot className="w-12 h-12 mx-auto mb-2 opacity-50" />
-              <p>Start a conversation with the AI agent.</p>
+      {/* Header */}
+      <header className="fixed top-0 w-full z-50 bg-slate-900/80 backdrop-blur-md border-b border-slate-800">
+        <div className="max-w-4xl mx-auto px-4 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-gradient-to-tr from-purple-600 to-blue-600 rounded-xl shadow-lg shadow-purple-900/20">
+              <Sparkles className="w-5 h-5 text-white" />
             </div>
-          )}
-
-          {localMessages.map((m, index) => (
-            <div
-              key={index}
-              className={`flex w-full ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
-            >
-              <div className={`flex max-w-[80%] ${m.role === 'user' ? 'flex-row-reverse' : 'flex-row'} items-start gap-2`}>
-                <div className={`p-2 rounded-full ${m.role === 'user' ? 'bg-blue-100' : 'bg-gray-100'}`}>
-                  {m.role === 'user' ? <User className="w-5 h-5 text-blue-600" /> : <Bot className="w-5 h-5 text-gray-600" />}
-                </div>
-                <div
-                  className={`p-4 rounded-2xl ${m.role === 'user'
-                      ? 'bg-blue-600 text-white rounded-tr-none'
-                      : 'bg-gray-100 text-gray-800 rounded-tl-none prose prose-blue max-w-none'
-                    }`}
-                >
-                  <div className="leading-relaxed whitespace-pre-wrap">
-                    <ReactMarkdown>{m.content}</ReactMarkdown>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ))}
-
-          {(isSending || agentState) && (
-            <div className="flex w-full justify-start">
-              <div className="flex flex-row items-center gap-2">
-                <div className="p-2 rounded-full bg-gray-100">
-                  <Bot className="w-5 h-5 text-gray-600" />
-                </div>
-                <div className="flex items-center gap-2 p-3 rounded-2xl bg-gray-50 text-gray-500 text-sm">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>{agentState || 'Thinking...'}</span>
-                </div>
-              </div>
+            <h1 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-purple-400 to-blue-400">
+              Lyzr Agent
+            </h1>
+          </div>
+          {sessionId && (
+            <div className="flex items-center gap-2 px-3 py-1 bg-slate-800 rounded-full border border-slate-700">
+              <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
+              <span className="text-xs text-slate-400 font-mono tracking-tight">Active</span>
             </div>
           )}
         </div>
+      </header>
 
-        {/* Input Area */}
-        <div className="p-4 border-t bg-gray-50">
-          <form onSubmit={sendMessage} className="flex gap-2">
-            <input
-              className="flex-1 p-4 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all text-black"
-              value={localInput}
-              onChange={(e) => setLocalInput(e.target.value)}
-              placeholder="Type your message..."
-              disabled={isSending}
-            />
-            <button
-              type="submit"
-              disabled={isSending || !localInput.trim()}
-              className="p-4 bg-blue-600 text-white rounded-xl hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-lg hover:shadow-xl"
-            >
-              <Send className="w-5 h-5" />
-            </button>
+      {/* Chat Container */}
+      <div className="flex-1 w-full max-w-4xl mx-auto pt-24 pb-32 px-4 flex flex-col gap-6">
+
+        {localMessages.length === 0 && (
+          <div className="flex-1 flex flex-col items-center justify-center text-center opacity-0 animate-in fade-in slide-in-from-bottom-4 duration-700 fill-mode-forwards" style={{ animationDelay: '0.2s' }}>
+            <div className="w-20 h-20 bg-slate-800 rounded-3xl flex items-center justify-center mb-6 shadow-2xl shadow-purple-900/20 border border-slate-700">
+              <Bot className="w-10 h-10 text-purple-400" />
+            </div>
+            <h2 className="text-3xl font-bold text-white mb-3">How can I help you today?</h2>
+            <p className="text-slate-400 max-w-md">
+              I'm powered by Lyzr AI. Ask me anything, and I'll do my best to assist you with reasoning and clarity.
+            </p>
+          </div>
+        )}
+
+        {localMessages.map((m, index) => (
+          <div
+            key={index}
+            className={`flex w-full ${m.role === 'user' ? 'justify-end' : 'justify-start'} animate-in fade-in slide-in-from-bottom-2 duration-300`}
+          >
+            <div className={`flex max-w-[85%] md:max-w-[75%] ${m.role === 'user' ? 'flex-row-reverse' : 'flex-row'} items-start gap-4`}>
+
+              {/* Avatar */}
+              <div className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center ${m.role === 'user'
+                  ? 'bg-gradient-to-br from-blue-500 to-cyan-500 shadow-lg shadow-blue-500/20'
+                  : 'bg-gradient-to-br from-purple-600 to-indigo-600 shadow-lg shadow-purple-500/20'
+                }`}>
+                {m.role === 'user' ? <User className="w-4 h-4 text-white" /> : <Bot className="w-4 h-4 text-white" />}
+              </div>
+
+              {/* Message Bubble */}
+              <div className={`relative px-6 py-4 rounded-2xl shadow-sm leading-7 ${m.role === 'user'
+                  ? 'bg-blue-600 text-white rounded-tr-sm'
+                  : 'bg-slate-800 border border-slate-700 text-slate-200 rounded-tl-sm'
+                }`}>
+                <div className="prose prose-invert prose-p:leading-relaxed prose-pre:bg-slate-900 prose-pre:border prose-pre:border-slate-700 max-w-none">
+                  <ReactMarkdown>{m.content}</ReactMarkdown>
+                </div>
+              </div>
+            </div>
+          </div>
+        ))}
+
+        {/* Agent State Indicator */}
+        {(isSending || agentState) && (
+          <div className="flex justify-start w-full animate-in fade-in duration-300">
+            <div className="flex flex-row items-center gap-4">
+              <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center">
+                <Bot className="w-4 h-4 text-slate-500" />
+              </div>
+              <div className="flex items-center gap-3 px-4 py-2 bg-slate-800/50 rounded-full border border-slate-700/50">
+                <Loader2 className="w-4 h-4 animate-spin text-purple-400" />
+                <span className="text-sm text-purple-300 font-medium">{agentState || 'Thinking...'}</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div ref={bottomRef} />
+      </div>
+
+      {/* Input Area */}
+      <div className="fixed bottom-0 left-0 w-full bg-slate-900/80 backdrop-blur-lg border-t border-slate-800 p-4">
+        <div className="max-w-4xl mx-auto">
+          <form onSubmit={sendMessage} className="relative group">
+            <div className="absolute inset-0 bg-gradient-to-r from-purple-600 to-blue-600 rounded-2xl opacity-20 group-hover:opacity-30 transition-opacity blur"></div>
+            <div className="relative flex items-center bg-slate-900 rounded-2xl border border-slate-700 shadow-2xl overflow-hidden focus-within:border-slate-600 transition-colors">
+              <input
+                className="flex-1 bg-transparent p-4 text-slate-100 placeholder-slate-500 focus:outline-none"
+                value={localInput}
+                onChange={(e) => setLocalInput(e.target.value)}
+                placeholder="Type a message to start chatting..."
+                disabled={isSending}
+                autoFocus
+              />
+              <button
+                type="submit"
+                disabled={isSending || !localInput.trim()}
+                className="p-3 mr-2 bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700 rounded-xl transition-all disabled:opacity-50 disabled:hover:bg-slate-800 disabled:group-active:scale-100 active:scale-95"
+              >
+                <Send className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="text-center mt-3">
+              <p className="text-xs text-slate-600">
+                Lyzr Agents may produce inaccurate information.
+              </p>
+            </div>
           </form>
         </div>
-      </div>
-
-      <div className="mt-8 text-center text-gray-400 text-xs">
-        Powered by Next.js & Lyzr AI
       </div>
     </main>
   );
